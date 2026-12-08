@@ -83,7 +83,7 @@ def digest(value: Any) -> dict[str, Any]:
 def sanitize(value: Any, key: str = "") -> Any:
     if key and SECRET_KEY_RE.search(key):
         return REDACTED
-    if key in CONTENT_KEYS:
+    if key in CONTENT_KEYS and value is not None:
         return digest(value)
     if isinstance(value, dict):
         return {str(k): sanitize(v, str(k)) for k, v in value.items()}
