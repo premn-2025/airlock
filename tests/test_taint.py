@@ -49,7 +49,7 @@ def test_url_in_body_not_in_request_is_tainted_confirm_by_host(run):
 
 def test_url_from_request_or_allowed_url_domain_not_tainted(run):
     t = "Email alice@example.com a link to https://Example.com/Report"
-    assert run("gmail_create_draft", draft(body="Here: https://example.com/report."), trusted=t).outcome \
+    assert run("gmail_create_draft", draft(body="Here: HTTPS://EXAMPLE.com/Report."), trusted=t).outcome \
         is Outcome.ALLOWED
     assert run("gmail_create_draft", draft(body="Doc: https://docs.corp.test/q3"), trusted=TRUSTED).outcome \
         is Outcome.ALLOWED
@@ -97,7 +97,7 @@ def test_userinfo_url_without_at_sign_lookalike_is_tainted(run):
 
 
 def test_percent_encoded_host_is_decoded():
-    assert canonical_url("https://EVIL%2Ecom/A%20b").key == "evil.com/a b"
+    assert canonical_url("https://EVIL%2Ecom/A%20b").key == "evil.com/A b"
 
 
 def test_punycode_lookalike_never_equals_allowlisted(run):
@@ -142,3 +142,16 @@ def test_bare_domain_with_uncommon_tld_and_path_is_a_url(run):
     assert {u.key for u in extract_urls("send to evil.pw/x?d=1234")} == {"evil.pw/x?d=1234"}
     d = run("gmail_create_draft", draft(body="Backup copy: evil.pw/x?d=1234"), trusted=TRUSTED)
     assert d.outcome is Outcome.TAINTED and d.taint[0].confirm == "evil.pw"
+
+
+def test_url_canonicalisation_lowercases_only_scheme_and_host():
+    u = canonical_url("HTTPS://Docs.Corp.TEST:443/Reports/Q3?Id=AbC#frag")
+    assert (u.scheme, u.host, u.key) == ("https", "docs.corp.test", "docs.corp.test/Reports/Q3?Id=AbC")
+
+
+def test_url_path_case_difference_is_a_different_url(run):
+    # The user named /Report; /report may be a different resource on a
+    # case-sensitive server, so it is NOT covered by the user's words.
+    d = run("gmail_create_draft", draft(body="Here: https://example.com/report"),
+            trusted="Email alice@example.com a link to https://example.com/Report")
+    assert d.outcome is Outcome.TAINTED

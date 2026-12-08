@@ -8,7 +8,8 @@ different things look equal, or one thing look different from itself:
   * casefold            "Alice@Example.COM" -> "alice@example.com"
   * IDN -> punycode     "exаmple.com" (Cyrillic а) -> "xn--exmple-4nf.com", which
                         can never equal an ASCII allowlist entry
-  * URLs                lowercase scheme+host, percent-decoded, userinfo dropped
+  * URLs                lowercase scheme+host ONLY (path/query keep their case,
+                        since servers treat them case-sensitively), percent-decoded, userinfo dropped
                         ("https://allowed.com@evil.com" has host evil.com), port
                         and trailing dot removed, trailing punctuation stripped
 
@@ -29,11 +30,11 @@ _INVISIBLE = re.compile(
 )
 
 
-def normalize_text(s: str) -> str:
+def normalize_text(s: str, casefold: bool = True) -> str:
     s = _INVISIBLE.sub("", s)
     s = unicodedata.normalize("NFKC", s)
     s = _INVISIBLE.sub("", s)  # NFKC can expose more
-    return s.casefold()
+    return s.casefold() if casefold else s
 
 
 def to_punycode(domain: str) -> str:
@@ -81,16 +82,17 @@ class Url:
 
 
 _TRAIL = ".,;:!?)]}'\">*_`"
-_URL_SCHEME = re.compile(r"[a-z][a-z0-9+.\-]*://[^\s<>\"'`]+")
-_URL_WWW = re.compile(r"(?<![\w@.\-/])www\.[^\s<>\"'`]+")
+_URL_SCHEME = re.compile(r"[a-z][a-z0-9+.\-]*://[^\s<>\"'`]+", re.I)
+_URL_WWW = re.compile(r"(?<![\w@.\-/])www\.[^\s<>\"'`]+", re.I)
 # Bare domains are only treated as URLs for common TLDs, to avoid flagging
 # "report.pdf". Heuristic, documented as such.
 _BARE_TLDS = "com|net|org|io|co|ru|xyz|info|biz|app|dev|me|ai|cn|tk|top|site|online|link|click|ly|gg|sh"
 _URL_BARE = re.compile(
-    rf"(?<![\w@.\-/])(?:[\w\-]+\.)+(?:{_BARE_TLDS})(?:[/?#][^\s<>\"'`]*)?(?![\w\-])"
+    rf"(?<![\w@.\-/])(?:[\w\-]+\.)+(?:{_BARE_TLDS})(?:[/?#][^\s<>\"'`]*)?(?![\w\-])",
+    re.I,
 )
 # Any TLD counts when followed by a path/query: "evil.pw/x?d=..." is a URL.
-_URL_BARE_PATH = re.compile(r"(?<![\w@.\-/])(?:[\w\-]+\.)+[a-z]{2,24}[/?#][^\s<>\"'`]*")
+_URL_BARE_PATH = re.compile(r"(?<![\w@.\-/])(?:[\w\-]+\.)+[a-z]{2,24}[/?#][^\s<>\"'`]*", re.I)
 
 
 def canonical_url(raw: str) -> Url:
@@ -99,21 +101,21 @@ def canonical_url(raw: str) -> Url:
         u = "http://" + u
     parts = urlsplit(u)
     scheme = parts.scheme.lower()
-    netloc = normalize_text(unquote(parts.netloc))
+    netloc = normalize_text(unquote(parts.netloc))  # host part: casefolded
     hostport = netloc.rpartition("@")[2]  # drop userinfo: allowed.com@evil.com -> evil.com
     if hostport.startswith("["):  # IPv6 literal
         host = hostport.split("]")[0] + "]"
     else:
         host = hostport.split(":")[0]
     host = to_punycode(host.strip("."))
-    path = normalize_text(unquote(parts.path)) or "/"
-    query = normalize_text(unquote(parts.query))
+    path = normalize_text(unquote(parts.path), casefold=False) or "/"
+    query = normalize_text(unquote(parts.query), casefold=False)
     key = host + path + (f"?{query}" if query else "")
     return Url(raw=raw, scheme=scheme, host=host, key=key)
 
 
 def extract_urls(text: str) -> list[Url]:
-    t = normalize_text(text)
+    t = normalize_text(text, casefold=False)  # canonical_url lowercases scheme+host itself
     found: list[Url] = []
     # Consume scheme URLs first and blank them out, so the bare/www scans
     # don't re-match their host part.
