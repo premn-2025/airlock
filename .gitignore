@@ -1,0 +1,22 @@
+# Secrets and local config: never commit
+.env
+policy.yaml
+.secrets/
+credentials.json
+client_secret*.json
+token.json
+*.token.json
+
+# Runtime artifacts
+audit*.jsonl
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+.coverage
+htmlcov/

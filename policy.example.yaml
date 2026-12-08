@@ -1,0 +1,19 @@
+# Copy to policy.yaml (gitignored) and put your real addresses there.
+# Everything here is matched EXACTLY (case-insensitive). No suffix/subdomain matching:
+# allowing "example.com" does NOT allow "mail.example.com" or "example.com.evil.net".
+
+allowed_recipients:        # individual addresses
+  - alice@example.com
+  - bob@example.com
+allowed_domains:           # whole domains (any mailbox at exactly this domain)
+  - example.com
+allowed_url_domains: []    # URLs in a draft body to these domains are not tainted
+
+allowed_spreadsheet_ids:   # sheets_read on any other ID is blocked
+  - DEMO_BUDGET_SHEET_0001
+
+max_cells_per_read: 500        # sheets_read output is truncated past this
+max_body_chars: 5000           # draft body hard limit
+max_proposals_per_session: 5   # write proposals per agent session
+max_agent_steps: 8             # LLM round-trips per session
+allow_attendees: false         # calendar attendees are hard-blocked unless true
