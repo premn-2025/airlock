@@ -27,6 +27,7 @@ class Policy(BaseModel):
     max_proposals_per_session: int = Field(5, ge=1, le=50)
     max_agent_steps: int = Field(8, ge=1, le=30)
     allow_attendees: bool = False
+    proposal_ttl_minutes: int = Field(15, ge=1, le=24 * 60)  # pending proposals expire after this
 
     @field_validator("allowed_recipients", "allowed_domains", "allowed_url_domains")
     @classmethod

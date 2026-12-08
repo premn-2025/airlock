@@ -1,0 +1,69 @@
+"""Separation of powers: the model-facing code (agent loop, tool registry, LLM
+adapters) must never be able to approve or execute. Only the UI layer may.
+
+This scans identifiers in the AST (names, attributes, imports, definitions),
+not string literals, so tool descriptions like "a human must approve it" are fine.
+"""
+import ast
+from pathlib import Path
+
+import pytest
+
+PKG = Path(__file__).resolve().parents[1] / "airlock"
+FORBIDDEN_SUBSTRINGS = ("approve", "execut", "transition", "_items")
+FORBIDDEN_MODULE_NAMES = {"approval"}  # may import names from it only via an allowlist below
+ALLOWED_FROM_APPROVAL = {"ApprovalQueue", "Proposal", "Status"}  # types + .submit, nothing else
+
+
+def model_facing_files():
+    files = [PKG / "tools.py", *sorted((PKG / "llm").glob("*.py"))]
+    agent = PKG / "agent.py"
+    if agent.exists():  # created in step 5; the test then covers it automatically
+        files.append(agent)
+    return files
+
+
+def identifiers(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            yield node.id, node.lineno
+        elif isinstance(node, ast.Attribute):
+            yield node.attr, node.lineno
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield node.name, node.lineno
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                yield alias.name, node.lineno
+                if alias.asname:
+                    yield alias.asname, node.lineno
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"getattr", "setattr"}:
+            # getattr(queue, "approve") would dodge the identifier scan: forbid dynamic access entirely
+            yield "getattr/setattr(dynamic)", node.lineno
+
+
+def violations(tree):
+    bad = [(name, line) for name, line in identifiers(tree)
+           if any(sub in name.lower() for sub in FORBIDDEN_SUBSTRINGS) or name == "getattr/setattr(dynamic)"]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[-1] in FORBIDDEN_MODULE_NAMES:
+            bad += [(f"import {a.name}", node.lineno) for a in node.names if a.name not in ALLOWED_FROM_APPROVAL]
+    return bad
+
+
+@pytest.mark.parametrize("path", model_facing_files(), ids=lambda p: p.name)
+def test_model_facing_code_cannot_approve_or_execute(path):
+    bad = violations(ast.parse(path.read_text(encoding="utf-8")))
+    assert not bad, f"{path.name} references approval powers: {bad}"
+
+
+def test_scanner_actually_catches_violations():
+    src = "\n".join([
+        "from airlock.approval import Refused, ApprovalQueue",
+        "def f(q: ApprovalQueue):",
+        "    q.submit(None, 's')",  # allowed
+        "    q.approve('p', 'h')",
+        "    q._items.clear()",
+        "    getattr(q, 'exe' + 'cute')('p')",
+    ])
+    found = {name for name, _ in violations(ast.parse(src))}
+    assert found == {"approve", "_items", "getattr/setattr(dynamic)", "import Refused"}

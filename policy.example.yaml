@@ -17,3 +17,4 @@ max_body_chars: 5000           # draft body hard limit
 max_proposals_per_session: 5   # write proposals per agent session
 max_agent_steps: 8             # LLM round-trips per session
 allow_attendees: false         # calendar attendees are hard-blocked unless true
+proposal_ttl_minutes: 15       # unapproved proposals expire after this
