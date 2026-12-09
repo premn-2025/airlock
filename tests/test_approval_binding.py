@@ -297,7 +297,7 @@ def test_approved_but_not_executed_expires(env):
 
 def test_expire_stale_sweep(env):
     env.propose()
-    env.propose()
+    env.propose(draft(subject="Second, different draft"))  # identical ones would collapse
     env.clock.advance(hours=1)
     assert env.q.expire_stale() == 2
 

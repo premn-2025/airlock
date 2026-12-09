@@ -42,7 +42,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Callable, Mapping, Sequence
 
-from .audit import AuditLog, canonical_json, sha256_hex
+from .audit import AuditLog, canonical_json, redact, sha256_hex
 from .config import Policy
 from .google.base import GoogleBackend
 from .normalize import normalize_text
@@ -152,14 +152,20 @@ class ApprovalQueue:
     # ---------- the agent's only entry point ----------
 
     def submit(self, ev: Evaluation, session_id: str, supersedes: str | None = None) -> Proposal:
-        """Record a policy-evaluated write call as a proposal (pending, or blocked)."""
+        """Record a policy-evaluated write call as a proposal (pending, or blocked).
+
+        Identical repeats collapse: if this session already has a PENDING proposal
+        with the same args_hash and the same policy outcome/controls, that one is
+        returned and no new entry is created (the attempt still counted toward the
+        session cap in the policy engine, and is audited). Edits never collapse."""
         if ev.call is None or ev.call.spec.kind is not ToolKind.WRITE:
             raise ValueError("only validated write calls become proposals")
         args = ev.call.args_dict()
+        h = args_hash(ev.call.name, args)
         now = self._clock()
         p = Proposal(
             id="p_" + uuid.uuid4().hex[:12], session_id=session_id, tool=ev.call.name,
-            args_json=canonical_json(args), args_hash=args_hash(ev.call.name, args),
+            args_json=canonical_json(args), args_hash=h,
             context=ev.context, decision=ev.decision,
             status=Status.BLOCKED if ev.decision.outcome is Outcome.BLOCKED else Status.PENDING,
             created_at=now, updated_at=now,
@@ -167,6 +173,12 @@ class ApprovalQueue:
             supersedes=supersedes,
         )
         with self._lock:
+            if p.status is Status.PENDING and supersedes is None:
+                dup = self._find_duplicate(p)
+                if dup is not None:
+                    self._audit.append("proposal_duplicate_collapsed", proposal=dup.id, session=session_id,
+                                       tool=p.tool, args_hash=h)
+                    return dup
             self._items[p.id] = p
         self._audit.append("proposal_created", proposal=p.id, session=session_id, tool=p.tool,
                            args_hash=p.args_hash, status=p.status.value, outcome=ev.decision.outcome.value,
@@ -217,6 +229,12 @@ class ApprovalQueue:
             old = self._items[pid]
             if Status.SUPERSEDED not in TRANSITIONS[old.status]:
                 self._refuse("edit_refused", old, f"cannot edit a proposal that is {old.status.value}")
+            try:
+                same = parse_tool_call(old.tool, dict(new_args)).args_dict() == old.args
+            except ToolRejected:
+                same = False  # the full pipeline below rejects and audits it
+            if same:
+                self._refuse("edit_refused", old, "edit made no changes")
         ev = engine.evaluate(session, old.tool, dict(new_args), call_id=f"edit:{pid}")
         if ev.call is None:  # schema rejected the edit; old proposal stays as it was
             with self._lock:
@@ -270,8 +288,8 @@ class ApprovalQueue:
         except Exception as e:  # noqa: BLE001  (BaseException, i.e. a crash, leaves it EXECUTING)
             with self._lock:
                 self._transition(self._items[pid], Status.FAILED,
-                                 reason=f"{type(e).__name__}: {str(e)[:200]} (not retried automatically)")
-            raise ExecutionFailed(str(e)) from e
+                                 reason=redact(f"{type(e).__name__}: {str(e)[:300]}") + " (not retried automatically)")
+            raise ExecutionFailed(redact(str(e))) from e
 
         # Phase 3 (locked): record the outcome.
         with self._lock:
@@ -286,6 +304,16 @@ class ApprovalQueue:
             return sum(p.status is Status.EXPIRED for p in self._items.values()) - before
 
     # ---------- internals (caller holds the lock) ----------
+
+    def _find_duplicate(self, p: Proposal) -> Proposal | None:
+        for q in list(self._items.values()):
+            self._expire_if_due(q)
+            q = self._items[q.id]
+            if (q.status is Status.PENDING and q.session_id == p.session_id and q.args_hash == p.args_hash
+                    and q.decision.outcome is p.decision.outcome and q.decision.controls == p.decision.controls
+                    and q.decision.required_confirmations == p.decision.required_confirmations):
+                return q
+        return None
 
     def _get(self, pid: str) -> Proposal:
         try:

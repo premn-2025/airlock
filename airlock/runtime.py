@@ -39,8 +39,8 @@ def make_backend(settings: Settings) -> GoogleBackend:
         from .google.mock import MockGoogleBackend
         return MockGoogleBackend()
     if settings.google_backend == "real":
-        from .google.real import RealGoogleBackend  # step 6
-        return RealGoogleBackend(settings)
+        from .google.real import RealGoogleBackend
+        return RealGoogleBackend.from_settings(settings)
     raise ValueError(f"unknown GOOGLE_BACKEND {settings.google_backend!r}")
 
 

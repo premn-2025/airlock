@@ -124,7 +124,9 @@ class Agent:
             try:
                 values = self._read_sheet(ev.call.args)
             except Exception as e:  # noqa: BLE001
-                self._audit.append("tool_error", session=session.id, call_id=cid, error=f"{type(e).__name__}")
+                # Detail goes to the (redacting) audit log only; the model just hears "read failed".
+                self._audit.append("tool_error", session=session.id, call_id=cid, error=f"{type(e).__name__}",
+                                   detail=str(e)[:300])
                 return "error: read failed"
             return self._engine.record_read(session, cid, ev.call, values)
 
