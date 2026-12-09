@@ -6,7 +6,7 @@ sheet. It can only *propose* Gmail drafts (never sends) and calendar events (no
 invitations). A deterministic policy engine outside the model decides what a
 human is even allowed to approve.
 
-> Work in progress: the approval UI, the live eval results and the full
+> Work in progress: the live eval results and the full
 > documentation are still being written. See [PLAN.md](PLAN.md).
 
 ## Commands so far
