@@ -23,7 +23,7 @@ ALLOWED_FROM_APPROVAL = {"ApprovalQueue", "Proposal", "Status"}  # types + .subm
 # Dynamic access would dodge an identifier scan, so it is banned outright here.
 DYNAMIC = {"getattr", "setattr", "delattr", "vars", "eval", "exec", "compile", "__import__"}
 
-MANDATORY = ("agent.py", "tools.py", "llm/base.py", "llm/fake.py", "llm/__init__.py")
+MANDATORY = ("agent.py", "tools.py", "llm/base.py", "llm/fake.py", "llm/__init__.py", "llm/groq_client.py")
 
 
 def model_facing_files():

@@ -24,6 +24,24 @@ def _cmd_audit_verify(args: argparse.Namespace) -> int:
     return 0 if res.ok else 1
 
 
+def _cmd_run(args: argparse.Namespace) -> int:
+    from .audit import redact
+    from .cli_run import run_once
+
+    s = load_settings()
+    try:
+        return run_once(args.request, s, mock=args.mock, model=args.model)
+    except Exception as e:  # noqa: BLE001  config/auth problems: a clean message, never a secret
+        print(f"FAIL {type(e).__name__}: {redact(str(e))[:300]}")
+        return 1
+
+
+def _cmd_llm_check(args: argparse.Namespace) -> int:
+    from .cli_run import llm_check
+
+    return llm_check(load_settings(), model=args.model)
+
+
 def _cmd_auth(args: argparse.Namespace) -> int:
     from .google.auth import SCOPES, AuthError, run_auth_flow
 
@@ -73,6 +91,16 @@ def _cmd_smoke_test(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="airlock")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="one-shot: run the agent on a request and print proposals (cannot approve)")
+    r.add_argument("request", help="the request, in quotes")
+    r.add_argument("--mock", action="store_true", help="use the mock Google backend with a fixture sheet")
+    r.add_argument("--model", help="override GROQ_MODEL for this run")
+    r.set_defaults(func=_cmd_run)
+
+    lc = sub.add_parser("llm-check", help="one tiny real LLM call to verify the key and tool calling (manual)")
+    lc.add_argument("--model", help="override GROQ_MODEL")
+    lc.set_defaults(func=_cmd_llm_check)
 
     a = sub.add_parser("auth", help="run the Google OAuth desktop flow (3 scopes) and store the token")
     a.set_defaults(func=_cmd_auth)
