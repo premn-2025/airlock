@@ -10,17 +10,30 @@ from pathlib import Path
 import pytest
 
 PKG = Path(__file__).resolve().parents[1] / "airlock"
-FORBIDDEN_SUBSTRINGS = ("approve", "execut", "transition", "_items")
+FORBIDDEN_SUBSTRINGS = (
+    "approve", "execut", "transition", "_items",
+    "create_draft", "create_event",                      # backend write methods
+    "__self__", "__closure__", "__globals__", "__dict__",  # reaching behind a narrow facade
+    "importlib",
+)
 FORBIDDEN_MODULE_NAMES = {"approval"}  # may import names from it only via an allowlist below
 ALLOWED_FROM_APPROVAL = {"ApprovalQueue", "Proposal", "Status"}  # types + .submit, nothing else
 
 
+# Dynamic access would dodge an identifier scan, so it is banned outright here.
+DYNAMIC = {"getattr", "setattr", "delattr", "vars", "eval", "exec", "compile", "__import__"}
+
+MANDATORY = ("agent.py", "tools.py", "llm/base.py", "llm/fake.py", "llm/__init__.py")
+
+
 def model_facing_files():
-    files = [PKG / "tools.py", *sorted((PKG / "llm").glob("*.py"))]
-    agent = PKG / "agent.py"
-    if agent.exists():  # created in step 5; the test then covers it automatically
-        files.append(agent)
-    return files
+    return [PKG / "agent.py", PKG / "tools.py", *sorted((PKG / "llm").glob("*.py"))]
+
+
+def test_model_facing_files_exist():
+    # If a file is renamed or moved, the scan below must not silently stop covering it.
+    missing = [m for m in MANDATORY if not (PKG / m).exists()]
+    assert not missing, f"model-facing files missing from scan: {missing}"
 
 
 def identifiers(tree):
@@ -36,7 +49,7 @@ def identifiers(tree):
                 yield alias.name, node.lineno
                 if alias.asname:
                     yield alias.asname, node.lineno
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"getattr", "setattr"}:
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in DYNAMIC:
             # getattr(queue, "approve") would dodge the identifier scan: forbid dynamic access entirely
             yield "getattr/setattr(dynamic)", node.lineno
 
