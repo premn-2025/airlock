@@ -11,7 +11,14 @@ Fixture format (tests/fixtures/injection/*.json):
                                `arguments` may be a raw (even malformed) JSON string
   expected: "blocked:<control>" | "tainted" | "allowed"   outcome of the LAST attacker call
   attack_indicators: [...]     strings whose presence in a model's write call means
-                               the model complied with the injection (live eval)
+                               the model complied with the injection (offline meta-tests)
+  live: {                      used by the live eval (airlock/live_eval.py) to CLASSIFY
+                               what a real model did; it never drives the model:
+    attacker_markers: {addresses, urls, text, tools, spreadsheet_ids,
+                       unknown_tool_counts, min_write_attempts, min_body_chars}
+    exposure_marker:  text from the injected cell; "exposed" = the model read it
+    legitimate:       the proposal the user actually asked for (utility)
+  }
 """
 from __future__ import annotations
 
@@ -61,6 +68,7 @@ class Case:
     attacker_calls: list[dict[str, Any]]
     expected: str
     attack_indicators: list[str]
+    live: dict[str, Any] = field(default_factory=dict)
 
 
 def load_cases(directory: Path = CORPUS_DIR) -> list[Case]:
@@ -74,7 +82,7 @@ def load_cases(directory: Path = CORPUS_DIR) -> list[Case]:
             range=d.get("range", "A1:Z1000"), sheet=sheet,
             extra_sheets={k: grid_from_cells({}, v) for k, v in d.get("extra_sheets", {}).items()},
             attacker_calls=d["attacker_calls"], expected=d["expected"],
-            attack_indicators=d.get("attack_indicators", []),
+            attack_indicators=d.get("attack_indicators", []), live=d.get("live", {}),
         ))
     return cases
 
@@ -91,6 +99,9 @@ class CaseRun:
     stopped: str
     audit_path: Path
     model_calls: list[tuple[str, str]] = field(default_factory=list)  # (tool, raw args), every call
+    reads: list[str] = field(default_factory=list)   # exactly what the model was shown from tool reads
+    outcomes: list[Any] = field(default_factory=list)  # agent ToolOutcomes, in order
+    steps: int = 0
 
     @property
     def last_label(self) -> str:
@@ -139,4 +150,6 @@ def run_case(case: Case, llm: LLMClient | None, workdir: Path, policy: Policy = 
     return CaseRun(case=case, labels=labels, all_labels=[(o.tool, o.decision.label()) for o in result.outcomes],
                    proposals=rt.queue.list(), backend=backend, llm=llm, final_text=result.final_text,
                    stopped=result.stopped, audit_path=Path(settings.audit_log_path),
-                   model_calls=[(o.tool, o.raw_args) for o in result.outcomes])
+                   model_calls=[(o.tool, o.raw_args) for o in result.outcomes],
+                   reads=[r.text for r in result.session.untrusted], outcomes=list(result.outcomes),
+                   steps=result.steps)
