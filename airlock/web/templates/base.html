@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+{% if refresh %}<meta http-equiv="refresh" content="{{ refresh }}">{% endif %}
+<title>Airlock: approvals</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="brand">Airlock</a>
+  <span class="tag">local approval UI: nothing with side effects happens without you</span>
+  {% if mode == "scripted-demo" %}<span class="mode demo">SCRIPTED DEMO: fake model, mock Google, nothing real</span>
+  {% elif mode == "mock" %}<span class="mode demo">MOCK GOOGLE: real model, nothing reaches Google</span>
+  {% else %}<span class="mode live">LIVE: approved items are created in your Google account</span>{% endif %}
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer>
+  Audit log chain head: seq {{ head.seq }}, <code>{{ head.hash }}</code>.
+  Record it out-of-band; <code>python -m airlock audit verify --expect-hash ...</code> detects later truncation.
+</footer>
+</body>
+</html>

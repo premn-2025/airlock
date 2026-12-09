@@ -73,8 +73,12 @@ class Agent:
         self._llm, self._read_sheet, self._submit = llm, read_sheet, submit_proposal
         self._engine, self._audit, self._max_steps, self._today = engine, audit, max_steps, today
 
-    def run(self, request: str) -> AgentResult:
-        session = Session(trusted_text=request)
+    def run(self, request: str, session: Session | None = None) -> AgentResult:
+        """`session` may be passed in so a caller (the UI) can watch progress live."""
+        if session is None:
+            session = Session(trusted_text=request)
+        if session.trusted_text != request:
+            raise ValueError("session.trusted_text must be the request itself")
         result = AgentResult(session=session)
         ids = itertools.count(1)
         system = SYSTEM_PROMPT.format(data_rule=SYSTEM_PROMPT_DATA_RULE, today=self._today().isoformat())

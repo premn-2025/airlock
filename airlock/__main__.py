@@ -42,6 +42,22 @@ def _cmd_llm_check(args: argparse.Namespace) -> int:
     return llm_check(load_settings(), model=args.model)
 
 
+def _cmd_ui(args: argparse.Namespace) -> int:
+    from .web.server import BindRefused, build_ui, check_bind_host, serve
+
+    try:
+        check_bind_host(args.host)
+    except BindRefused as e:
+        print(f"FAIL {e}")
+        return 2
+    app, _ = build_ui(load_settings(), port=args.port, mock=args.mock, scripted_demo=args.scripted_demo)
+    mode = "scripted demo (fake model, mock Google)" if args.scripted_demo else (
+        "mock Google" if args.mock else "LIVE Google")
+    print(f"Airlock approval UI ({mode}): http://127.0.0.1:{args.port}/   (Ctrl+C to stop)")
+    serve(app, args.host, args.port)
+    return 0
+
+
 def _cmd_auth(args: argparse.Namespace) -> int:
     from .google.auth import SCOPES, AuthError, run_auth_flow
 
@@ -97,6 +113,14 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--mock", action="store_true", help="use the mock Google backend with a fixture sheet")
     r.add_argument("--model", help="override GROQ_MODEL for this run")
     r.set_defaults(func=_cmd_run)
+
+    u = sub.add_parser("ui", help="local approval UI on 127.0.0.1 (the only place approvals happen)")
+    u.add_argument("--mock", action="store_true", help="mock Google backend with a fixture sheet (real LLM)")
+    u.add_argument("--scripted-demo", action="store_true",
+                   help="fake LLM + mock Google: try the UI with no API keys or Google account")
+    u.add_argument("--port", type=int, default=8765)
+    u.add_argument("--host", default="127.0.0.1", help="must be 127.0.0.1; anything else is refused")
+    u.set_defaults(func=_cmd_ui)
 
     lc = sub.add_parser("llm-check", help="one tiny real LLM call to verify the key and tool calling (manual)")
     lc.add_argument("--model", help="override GROQ_MODEL")

@@ -12,6 +12,8 @@ human is even allowed to approve.
 ## Commands so far
 
 ```bash
+python -m airlock ui --scripted-demo        # try the approval UI: no API keys, no Google account needed
+python -m airlock ui [--mock]               # the approval UI on http://127.0.0.1:8765 (the only place approvals happen)
 python -m airlock run "<request>" --mock   # one-shot: prints the model's actions + policy decisions; cannot approve
 python -m airlock llm-check                 # one tiny real Groq call (needs GROQ_API_KEY in .env)
 python -m airlock auth                      # Google OAuth, see docs/GOOGLE_SETUP.md

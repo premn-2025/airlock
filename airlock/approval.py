@@ -141,6 +141,10 @@ class ApprovalQueue:
 
     # ---------- read access ----------
 
+    def now(self) -> datetime:
+        """The queue's clock (injectable), so displays agree with TTL decisions."""
+        return self._clock()
+
     def get(self, pid: str) -> Proposal:
         with self._lock:
             return self._get(pid)

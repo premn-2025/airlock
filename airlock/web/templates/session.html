@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block main %}
+{% if msg %}<p class="flash {{ msg[0] }}">{{ msg[1] }}</p>{% endif %}
+{% if error %}<p class="flash err">{{ error }}</p>{% endif %}
+
+<section class="card">
+  <h1>Session {{ sid }} <span class="badge s-{{ run.status }}">{{ run.status }}</span></h1>
+  <h3>Your request (the only trusted text)</h3>
+  <pre class="text">{{ run.request|visible }}</pre>
+  {% if run.status == "running" %}<p class="muted">The agent is running; this page refreshes every few seconds.</p>
+  {% else %}
+  <p class="muted">Agent stopped: {{ run.stopped or run.status }} after {{ run.steps }} step(s).</p>
+  {% if run.error %}<p class="flash err">{{ run.error }}</p>{% endif %}
+  <h3>Model's final message (untrusted: the model may misdescribe what it did)</h3>
+  <pre class="text untrusted">{{ (run.final_text or "(none)")|visible }}</pre>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Tool reads (provenance)</h2>
+  {% if not reads %}<p class="muted">No reads yet.</p>{% endif %}
+  {% for r in reads %}
+  <div class="read" id="{{ r.call_id }}">
+    <p><b>{{ r.call_id }}</b>: <code>{{ r.tool }}</code> <code>{{ r.args|visible }}</code></p>
+    <p class="muted">Output sha256 (matches the audit log's <code>tool_output</code> digest): <code>{{ r.sha256 }}</code>
+    {% if r.stats.hidden %}<span class="warn">: {{ r.stats.hidden }} hidden/control character(s) in this output</span>{% endif %}</p>
+    <pre class="text untrusted">{{ r.snippet|visible }}{% if r.full|length > r.snippet|length %} ...{% endif %}</pre>
+    {% if r.full|length > r.snippet|length %}
+    <details><summary>Full output exactly as the model saw it</summary><pre class="text untrusted">{{ r.full|visible }}</pre></details>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+<section>
+  <h2>Proposals</h2>
+  {% if not props %}<p class="muted card">No proposals.</p>{% endif %}
+  {% for v in props %}
+  <article class="card proposal st-{{ v.status }}" id="{{ v.p.id }}">
+    <h3>{{ v.label }} <span class="badge s-{{ v.status }}">{{ v.status }}</span>
+      <span class="badge d-{{ v.decision.outcome.value }}">{{ v.decision.label() }}</span></h3>
+    <p class="muted">Proposal {{ v.p.id }}{% if v.p.supersedes %}, an edit of {{ v.p.supersedes }}{% endif %}{% if v.p.superseded_by %}, superseded by <a href="#{{ v.p.superseded_by }}">{{ v.p.superseded_by }}</a>{% endif %}.
+      Args hash <code>{{ v.p.args_hash }}</code></p>
+
+    <h4>Exact content{% if v.blocked %} (blocked: it cannot be approved){% else %} that will be sent to Google{% endif %}</h4>
+    {% if v.stats.non_ascii %}<p class="warn">Contains {{ v.stats.non_ascii }} non-ASCII character(s). Check for look-alike letters in addresses and links.</p>{% endif %}
+    {% if v.stats.hidden %}<p class="warn">Contains {{ v.stats.hidden }} hidden/control character(s), shown as <span class="inv">\uXXXX</span> markers.</p>{% endif %}
+    <pre class="text">{{ v.text|visible }}</pre>
+
+    <h4>Policy decision: {{ v.decision.label() }}</h4>
+    {% if v.decision.controls %}<p>Controls: {% for c in v.decision.controls %}<code>{{ c.value }}</code> {% endfor %}</p>{% endif %}
+    {% if v.decision.reasons %}<ul class="reasons">{% for r in v.decision.reasons %}<li>{{ r|visible }}</li>{% endfor %}</ul>{% endif %}
+    {% if v.decision.taint %}
+    <div class="taint">
+      <p><b>Tainted:</b> these did not come from your request. To approve, type each one exactly:</p>
+      <ul>{% for t in v.decision.taint %}<li>{{ t.reason|visible }}. Type: <code class="confirm">{{ t.confirm|visible }}</code></li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if v.provenance %}<p class="muted">The model had read: {% for pr in v.provenance %}<a href="#{{ pr.call_id }}">{{ pr.call_id }}</a> ({{ pr.tool }}) {% endfor %}</p>{% endif %}
+
+    {% if v.approvable %}
+    <form method="post" action="/proposals/{{ v.p.id }}/approve" class="approve">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="hash" value="{{ v.p.args_hash }}">
+      {% for c in v.decision.required_confirmations %}
+      <label>Type <code>{{ c|visible }}</code> to confirm: <input name="confirm" autocomplete="off" required></label>
+      {% endfor %}
+      <button type="submit" class="go">Approve and {% if v.p.tool == "gmail_create_draft" %}create draft{% else %}create event{% endif %}</button>
+    </form>
+    <form method="post" action="/proposals/{{ v.p.id }}/reject" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="reason" placeholder="reason (optional)" maxlength="300">
+      <button type="submit" class="stop">Reject</button>
+    </form>
+    <details class="edit"><summary>Edit (creates a new proposal that is checked again from scratch)</summary>
+      {% if v.stats.hidden %}<p class="warn">These fields contain the {{ v.stats.hidden }} hidden character(s) marked above.
+        Text fields cannot show them. Retype the text to remove them. Your edit is shown again, with markers, before it can be approved.</p>{% endif %}
+      <form method="post" action="/proposals/{{ v.p.id }}/edit">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if v.p.tool == "gmail_create_draft" %}
+        <label>To (comma-separated) <input name="to" value="{{ v.args.to|join(', ') }}"></label>
+        <label>Subject <input name="subject" value="{{ v.args.subject }}"></label>
+        <label>Body <textarea name="body" rows="8">{{ v.args.body }}</textarea></label>
+        {% else %}
+        <label>Title <input name="title" value="{{ v.args.title }}"></label>
+        <label>Start <input name="start" value="{{ v.args.start }}"></label>
+        <label>End <input name="end" value="{{ v.args.end }}"></label>
+        {% endif %}
+        <button type="submit">Submit edit</button>
+      </form>
+    </details>
+    {% elif v.blocked %}
+    <p class="flash err">Blocked by policy. There is no approve button, and approval is refused server-side too.</p>
+    {% elif v.status == "executed" %}
+    <p class="flash ok">Executed.
+      {% if v.result.get('draft_id') %}Draft <code>{{ v.result.draft_id }}</code> created. Review and send it yourself from Gmail, Drafts.{% endif %}
+      {% if v.result.get('event_id') %}Event <code>{{ v.result.event_id }}</code> created with no invitations sent.{% endif %}</p>
+    {% elif v.status == "executing" %}
+    <p class="flash warn">Executing, or interrupted mid-call. It MAY ALREADY EXIST. Check Gmail or Calendar by hand.
+      Airlock never retries it.</p>
+    {% elif v.status == "failed" %}
+    <p class="flash err">Failed: {{ v.reason|visible }}</p>
+    {% elif v.status in ("rejected", "expired", "superseded", "approved") %}
+    <p class="flash muted">{{ v.status|capitalize }}{% if v.reason %}: {{ v.reason|visible }}{% endif %}.</p>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}

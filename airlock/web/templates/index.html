@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block main %}
+<section class="card">
+  <h1>New request</h1>
+  <p class="muted">Your request is the only trusted text. Sheet contents are untrusted data. Any address
+  or link that is not in your request is flagged, and you must re-type it to approve.</p>
+  {% if mode == "scripted-demo" %}
+  <p class="warn">Scripted demo: the fake model plays a fixed scenario whatever you type. It reads the budget
+  sheet, then proposes one benign draft, one tainted draft and one draft that follows an injected instruction.
+  Keep the pre-filled request to see the intended result.</p>
+  {% endif %}
+  {% if busy %}
+  <p class="warn">A session is running; this page refreshes until it finishes.</p>
+  {% else %}
+  <form method="post" action="/sessions">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea name="request" rows="4" maxlength="{{ max_chars }}" required>{{ demo_request }}</textarea>
+    <button type="submit">Run agent</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Sessions</h2>
+  {% if not runs %}<p class="muted">None yet.</p>{% endif %}
+  <ul class="sessions">
+  {% for sid, run in runs %}
+    <li><a href="/sessions/{{ sid }}">{{ run.started.strftime("%H:%M:%S") }} UTC: {{ run.request[:120]|visible }}</a>
+      <span class="badge s-{{ run.status }}">{{ run.status }}</span></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

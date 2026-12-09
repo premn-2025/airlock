@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from .audit import AuditLog
+from .audit import AuditLog, canonical_json
 from .config import Policy
 from .normalize import (
     extract_addresses, extract_urls, find_dangerous_schemes, find_image_constructs,
@@ -68,6 +68,7 @@ class UntrustedRecord:
     call_id: str
     tool: str
     text: str  # exactly what the model was shown
+    args: str = ""  # canonical JSON of the read's arguments (for provenance display)
 
 
 @dataclass(frozen=True)
@@ -280,7 +281,7 @@ class PolicyEngine:
         provenance, and audit it (digest only, plus the truncation if any)."""
         capped = cap_cells(values, self.policy.max_cells_per_read)
         block = wrap(call_id, call.name, capped)
-        session.untrusted.append(UntrustedRecord(call_id, call.name, block))
+        session.untrusted.append(UntrustedRecord(call_id, call.name, block, canonical_json(call.args_dict())))
         self.audit.append("tool_output", session=session.id, call_id=call_id, tool=call.name,
                           args=call.args_dict(), output=block,
                           cells_total=capped.total_cells, cells_shown=capped.shown_cells)
