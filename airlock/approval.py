@@ -208,7 +208,9 @@ class ApprovalQueue:
 
     def edit(self, pid: str, new_args: Mapping[str, Any], engine: PolicyEngine, session: Session) -> Proposal:
         """An edit is a brand-new proposal: full schema + policy pipeline, counts toward
-        the session cap, needs its own approval. The old one becomes superseded."""
+        the session cap, needs its own approval. The old one becomes superseded only if
+        the new one is approvable (pending); a BLOCKED edit leaves the old one pending
+        and is returned so the caller can show why it was blocked."""
         with self._lock:
             old = self._get(pid)
             self._expire_if_due(old)
@@ -219,6 +221,13 @@ class ApprovalQueue:
         if ev.call is None:  # schema rejected the edit; old proposal stays as it was
             with self._lock:
                 self._refuse("edit_refused", old, "edited arguments failed validation: " + "; ".join(ev.decision.reasons))
+        if ev.decision.outcome is Outcome.BLOCKED:
+            # The edit is recorded (so the UI can show why it was blocked), but the
+            # original stays pending: a blocked edit must not destroy a good proposal.
+            new = self.submit(ev, session.id)
+            self._audit.append("edit_blocked", proposal=pid, edit=new.id,
+                               controls=[c.value for c in ev.decision.controls])
+            return new
         new = self.submit(ev, session.id, supersedes=pid)
         with self._lock:
             old = self._items[pid]

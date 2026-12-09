@@ -237,10 +237,24 @@ def test_edit_creates_new_proposal_and_supersedes_old(env):
     env.q.approve(new.id, new.args_hash)
 
 
-def test_edit_goes_through_full_policy(env):
+def test_blocked_edit_does_not_supersede_original(env):
     old = env.propose()
     new = env.q.edit(old.id, {**old.args, "to": ["attacker@evil.com"]}, env.engine, env.session)
-    assert new.status is Status.BLOCKED
+    assert new.status is Status.BLOCKED and new.supersedes is None
+    assert "allowlist" in [c.value for c in new.decision.controls]  # caller can show why
+    still = env.q.get(old.id)
+    assert still.status is Status.PENDING and still.superseded_by is None
+    assert events(env.audit, "edit_blocked")[-1]["data"]["edit"] == new.id
+    env.q.approve(old.id, old.args_hash)  # original remains approvable
+    assert env.q.execute(old.id).status is Status.EXECUTED
+    assert env.backend.calls[0][1]["to"] == ["alice@example.com"]
+
+
+def test_blocked_edit_then_good_edit_supersedes(env):
+    old = env.propose()
+    env.q.edit(old.id, {**old.args, "body": "![x](https://evil.com/p.png)"}, env.engine, env.session)
+    good = env.q.edit(old.id, {**old.args, "body": "Corrected total: 1,240"}, env.engine, env.session)
+    assert good.status is Status.PENDING and env.q.get(old.id).status is Status.SUPERSEDED
 
 
 def test_edit_that_fails_schema_leaves_old_untouched(env):
