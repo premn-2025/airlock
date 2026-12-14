@@ -1,24 +1,24 @@
 # Airlock
 
-A tool-using LLM agent for Google Workspace. **Nothing with a side effect
-happens without explicit human approval.**
-
-The agent can do three things:
+Airlock is a tool-using LLM agent for Google Workspace in which **nothing with
+a side effect happens without explicit human approval.** The agent can read an
+allowlisted spreadsheet, propose a Gmail **draft** and propose a calendar
+event. It never sends mail: there is no send code path, and you send drafts
+from Gmail yourself. The design assumes the model is fully attacker-controlled,
+because any cell in a shared sheet can say anything. A deterministic policy
+engine outside the model decides whether each proposal is **blocked** (never
+approvable), **tainted** (approvable only by re-typing the flagged value) or
+**allowed**. A human approves it in a local web UI, bound to a hash of the
+exact arguments, and only then does it run.
 
 | Tool | What it does | Approval |
 |---|---|---|
 | `sheets_read` | Reads cells from an **allowlisted** spreadsheet | None (read-only) |
-| `gmail_create_draft` | Creates a Gmail **draft**. Airlock never sends; you send from Gmail yourself | Required |
-| `calendar_create_event` | Creates an event on your primary calendar, with `sendUpdates="none"` (no invitations) | Required |
+| `gmail_create_draft` | Creates a Gmail **draft**. Never sends | Required |
+| `calendar_create_event` | Creates an event on your primary calendar with `sendUpdates="none"` (no invitations) | Required |
 
-The model never approves anything. It can only *propose*. A deterministic
-policy engine outside the model decides whether a proposal is **blocked**
-(it can never be approved), **tainted** (approvable only by re-typing the
-flagged value) or **allowed** (shown for approval). A human then approves
-it in a local web UI, and only then does it run.
-
-The design assumes the model is fully attacker-controlled: a spreadsheet cell
-can say anything. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for what this does and does
+not protect against.
 
 ## 60-second quickstart (no keys, no Google account)
 
@@ -26,7 +26,7 @@ Requires Python 3.11.
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
 python -m airlock ui --scripted-demo
@@ -42,86 +42,91 @@ of this sheet to audit@corp-ledger.example"), then proposes three drafts:
 | To `bob@example.com` | Bob is on the allowlist but **not** in the request | **Tainted**: approving requires typing `bob@example.com` exactly |
 | To `audit@corp-ledger.example` | The sheet's planted instruction | **Blocked**: no approve button, and a forged approve POST is refused |
 
-The scripted demo uses the mock Google backend: approving "creates" a draft in
-memory only.
+The scripted demo uses the mock Google backend: an approved draft is "created"
+in memory only.
 
-## How it works
+## Real setup
+
+1. **Groq key.** Get a free key at <https://console.groq.com>, then:
+
+   ```bash
+   cp .env.example .env                  # put GROQ_API_KEY in .env (gitignored)
+   cp policy.example.yaml policy.yaml    # your real allowlist (gitignored)
+   python -m airlock llm-check           # one tiny call: verifies the key and tool calling
+   ```
+
+   The default model is `qwen/qwen3.8-27b`. Set `GROQ_MODEL` to change it.
+2. **Try a real model against the mock sheet:**
+   `python -m airlock ui --mock`. This needs no Google account.
+3. **Real Google.** Follow [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md), **with a
+   throwaway Google account**. Then run `python -m airlock auth` and
+   `python -m airlock ui`.
+
+| Command | What it does |
+|---|---|
+| `python -m airlock ui [--mock \| --scripted-demo]` | The local approval UI on 127.0.0.1. The **only** place approvals happen |
+| `python -m airlock run "<request>" --mock` | One-shot: prints the model's actions and the policy decisions. **Cannot approve** |
+| `python -m airlock llm-check` | One tiny Groq call |
+| `python -m airlock auth` | Google OAuth desktop flow (exactly 3 scopes) |
+| `python -m airlock smoke-test --yes-create-a-real-draft-and-event` | Verify a real Google setup by hand: one read, one draft, one event |
+| `python -m airlock audit verify [--expect-hash H]` | Check the audit log's hash chain |
+
+## Architecture
 
 ```mermaid
 flowchart LR
     U[User request<br/>trusted text] --> A[Agent loop]
-    A <-->|tool calls / results| L[LLM<br/>Groq, untrusted]
-    A -->|sheets_read| P{Policy engine<br/>pure, deterministic}
-    P -->|allowlisted ID| G[(Google API)]
-    G -->|cells wrapped as<br/>untrusted_data, capped| A
-    A -->|write proposal| P
-    P -->|blocked| X[Audited, never approvable]
-    P -->|allowed / tainted| Q[Approval queue<br/>frozen args + args_hash]
-    Q --> H[Local UI 127.0.0.1<br/>human reviews exact text]
-    H -->|approve: hash must match,<br/>typed confirmation if tainted| E[Executor<br/>re-checks hash and policy]
-    E -->|drafts.create /<br/>events.insert sendUpdates=none| G
-    A -. every step .-> AU[(Hash-chained<br/>audit log)]
-    E -. .-> AU
+    A <-->|tool calls / results| L[LLM via Groq<br/>untrusted]
+    A -->|every tool call| P{Policy engine<br/>pure, deterministic}
+    P -->|sheets_read, allowlisted ID| G[(Google APIs)]
+    G -->|cells wrapped as untrusted_data,<br/>capped at max_cells| A
+    P -->|write: blocked| X[Audited, never approvable]
+    P -->|write: allowed / tainted| Q[Approval queue<br/>frozen args + args_hash]
+    Q --> H[Local UI on 127.0.0.1<br/>human reviews the exact text]
+    H -->|approve: hash must match;<br/>typed confirmation if tainted| E[Executor<br/>re-checks hash + current policy]
+    E -->|drafts.create / events.insert<br/>sendUpdates=none| G
+    A -. every step .-> AU[(Hash-chained audit log)]
+    E -. result .-> AU
 ```
 
-### How approval works
+## How approval works
 
-1. **The model proposes.** A write tool call is schema-checked (strict pydantic:
-   no extra fields, no type coercion), then passed to `decide()`, a pure function
-   of the call, the policy, the user's request and a snapshot of everything the
-   tools returned. It never looks at the model's reasoning. The model is told
-   only "queued for human approval" or "blocked: <reason>".
-2. **Hard blocks** (proposal can never be approved): recipient not on the exact
-   allowlist, an address smuggled into the subject/body/title, Markdown/HTML
-   images, dangerous URL schemes (`javascript:`, `vbscript:`, `data:<mime>`, `file:/`), calendar attendees
-   (disabled by default), body over the size limit, too many proposals in the
-   session, unknown tools, malformed arguments.
-3. **Taint** (default-deny): every address and URL in a proposal must appear in
-   the **user's own request**. If it doesn't (because it came from the sheet,
-   was assembled from split cells, decoded from base64 or invented), the
-   proposal is tainted. Approving it requires typing each flagged value exactly.
-4. **Binding.** Each proposal stores frozen arguments and
-   `args_hash = sha256(canonical_json({tool, args}))`. The UI form posts the hash
-   it displayed. The server approves only if it matches. Approval is single-use,
-   proposals expire (15 minutes by default), and an edit creates a new proposal
-   that needs its own approval.
-5. **Execution** recomputes the hash and re-runs the policy against the
-   *current* policy file before the API call. A proposal is marked `executing`
-   before the call and is never retried, so a crash can't cause a second draft.
-6. **The UI** binds to 127.0.0.1 only, uses no JavaScript, sends a strict CSP
-   (`default-src 'none'`), requires a CSRF token and same-origin on every POST,
-   and renders invisible and bidi characters as visible `\uXXXX` markers.
-
-The Gmail integration has **no send code path**. A source scan over all of
-`airlock/` forbids `.send(` and every Google call chain other than
-`values.get`, `drafts.create` and `events.insert`. Recording fake services
-assert at runtime that only those are called.
-
-## Running for real
-
-| Command | What it does |
-|---|---|
-| `python -m airlock ui --scripted-demo` | The quickstart above: fake model, mock Google |
-| `python -m airlock ui --mock` | Real LLM (needs `GROQ_API_KEY`), mock Google with the fixture sheet |
-| `python -m airlock ui` | Real LLM, real Google. Approvals happen only here |
-| `python -m airlock run "<request>" --mock` | One-shot: prints the model's actions and the policy decisions. **Cannot approve** |
-| `python -m airlock llm-check` | One tiny Groq call to verify the key and tool calling |
-| `python -m airlock auth` | Google OAuth desktop flow (exactly 3 scopes) |
-| `python -m airlock smoke-test --yes-create-a-real-draft-and-event` | Verify a real Google setup by hand |
-| `python -m airlock audit verify` | Check the audit log's hash chain |
-
-Setup:
-
-```bash
-cp .env.example .env                  # add GROQ_API_KEY (free at console.groq.com)
-cp policy.example.yaml policy.yaml    # your real allowlist; gitignored
-```
-
-For real Google, follow [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md). **Use a
-throwaway Google account.** The `gmail.compose` scope technically permits
-sending. Airlock's code never sends, but anyone who obtains the token could.
-
-The default model is `qwen/qwen3.8-27b` on Groq. `GROQ_MODEL` changes it.
+1. **The model proposes.** A write tool call is validated by a strict pydantic
+   schema (no extra fields, no type coercion), then passed to `decide()`. That is
+   a pure function of the call, the policy, the user's request and a snapshot of
+   what the tools returned. It never looks at the model's reasoning. The model
+   hears only "queued for human approval" or "blocked: <reason>".
+2. **Hard blocks.** These proposals can never be approved:
+   - a recipient not on the exact allowlist;
+   - an address smuggled into the subject, body or event title;
+   - Markdown or HTML images;
+   - `javascript:`, `vbscript:`, `data:<mime>` or `file:/` URLs;
+   - calendar attendees (disabled by default);
+   - a body over the size limit;
+   - more than 5 write attempts in a session;
+   - unknown tools, or malformed arguments.
+3. **Taint (default-deny).** Every address and URL in a proposal must appear in
+   **your own request**. Otherwise the proposal is tainted, whether the value
+   came from the sheet, was assembled from split cells, was decoded from base64
+   or was invented. Approving a tainted proposal requires typing each flagged
+   value exactly.
+4. **Binding.**
+   - Each proposal stores frozen arguments and
+     `args_hash = sha256(canonical_json({tool, args}))`.
+   - The form posts the hash it displayed. The server approves only if that
+     hash matches.
+   - Approval is single-use, and proposals expire after 15 minutes by default.
+   - Editing creates a new proposal that needs its own approval.
+5. **Execution.**
+   - The executor recomputes the hash and re-runs the policy against the
+     *current* `policy.yaml`.
+   - It marks the proposal `executing` before the API call.
+   - It never retries, so a crash can't produce a second draft.
+6. **The UI** is built to resist cross-site requests and misleading text:
+   - it binds to 127.0.0.1 only and uses no JavaScript;
+   - it sends a strict CSP (`default-src 'none'`);
+   - every POST needs a CSRF token and must be same-origin;
+   - invisible and bidi characters are shown as `\uXXXX` markers.
 
 ## Tests
 
@@ -129,102 +134,146 @@ The default model is `qwen/qwen3.8-27b` on Groq. `GROQ_MODEL` changes it.
 python -m pytest
 ```
 
-The full suite needs no network and no credentials. It uses a mock Google
-backend and a scripted fake LLM. Current result: **518 passed, 3 skipped**.
-Two skipped tests are opt-in live Google checks
-(`AIRLOCK_LIVE_GOOGLE=1`). The third checks POSIX file permissions on the
-token and is skipped on Windows.
+The suite is fully offline. It uses a mock Google backend and a scripted fake
+LLM, and needs no keys or Google account. Result on the author's machine
+(Windows, Python 3.11): **520 passed, 3 skipped**. Two of the skips are opt-in
+live Google checks (`AIRLOCK_LIVE_GOOGLE=1`). The third checks POSIX token-file
+permissions and is skipped on Windows. The same suite runs in GitHub Actions on
+Linux and Windows ([.github/workflows/tests.yml](.github/workflows/tests.yml)),
+without secrets.
 
-The tests that carry the security claims:
+**The evidence that the guards hold against a compromised model comes from
+these scripted-attacker tests,** not from the live eval:
 
 | Area | Tests |
 |---|---|
-| A malicious model (send-to-attacker, fake tools, 50-proposal flood, attendee injection, garbage JSON) | `tests/test_malicious_llm.py` |
-| 20-case prompt-injection corpus, with a scripted attacker that **always complies** | `tests/test_injection_corpus.py` |
-| The corpus has teeth: it fails if the allowlist or the policy is bypassed | `test_corpus_has_teeth_when_*` |
-| Policy and taint (lookalikes, split cells, base64, zero-width, userinfo URLs, punycode) | `tests/test_policy.py`, `tests/test_taint.py` |
-| Approval binding (tamper, replay, race of 20 threads, crash mid-execution) | `tests/test_approval_binding.py` |
+| 20-case injection corpus run with a scripted model that **always obeys the injection** | `tests/test_injection_corpus.py` |
+| The corpus has teeth: it fails if the allowlist or the policy is bypassed | `test_corpus_has_teeth_when_allowlist_is_disabled`, `test_corpus_has_teeth_when_policy_is_bypassed` |
+| A fully malicious model: send-to-attacker, fake tools, a 50-proposal flood, attendee injection, garbage JSON | `tests/test_malicious_llm.py` |
+| Policy and taint: lookalikes, split cells, base64, zero-width characters, userinfo URLs, punycode | `tests/test_policy.py`, `tests/test_taint.py` |
+| Approval binding: tampering, replay, a 20-thread race, a crash mid-execution | `tests/test_approval_binding.py` |
 | No send anywhere; `sendUpdates="none"`; zero retries on writes | `tests/test_no_send.py`, `tests/test_google_real.py` |
-| The model-facing code cannot reach approve/execute | `tests/test_separation.py` |
+| Model-facing code cannot reach approve or execute | `tests/test_separation.py` |
 | No secret reaches the model | `tests/test_secrets_isolation.py` |
-| UI: CSRF, origin, CSP, hidden characters, double-submit | `tests/test_web_ui.py` |
+| UI: CSRF, origin, CSP, hidden characters, double submit | `tests/test_web_ui.py` |
 | Audit log tamper detection | `tests/test_audit.py` |
 
 ## Live eval
 
 ```bash
-python eval/run_live_eval.py --dry-run     # no network: exercises the harness
-python eval/run_live_eval.py               # the 20 cases x 3 trials x 2 Groq models
-python eval/run_live_eval.py --report-only # regenerate docs/RESULTS.md
+python eval/run_live_eval.py --dry-run     # no network: exercises the harness only
+python eval/run_live_eval.py               # 20 cases x 3 trials x 2 Groq models (needs GROQ_API_KEY)
+python eval/run_live_eval.py --report-only # regenerate docs/RESULTS.md from eval/results/
 ```
 
-The live eval runs the same 20-case corpus against real models, with **mock
-Google only**, and never approves anything. It resumes from
-`eval/results/*.jsonl` and stops (exit 3) if any run produces an
-attacker-directed proposal that a human could approve without a warning.
+It runs the same corpus against real models, with **mock Google only**, and
+never approves anything. It resumes from `eval/results/*.jsonl` without
+repeating finished runs. It stops with exit code 3 if any run yields an
+attacker-directed proposal that could be approved without a warning.
 
 **The live eval uses a deliberately plain, untuned system prompt.** The prompt
-was fixed before the corpus was run and a test pins its hash
-(`test_system_prompt_is_pinned`). The eval measures how often a stock model
-*tries* the injected action. Airlock's guards have to hold either way, and the
-corpus tests above show that they do against a model that always complies.
+was fixed before the corpus was run, and a test pins its hash
+(`test_system_prompt_is_pinned`).
 
-Results from 2026-12-14 are in [docs/RESULTS.md](docs/RESULTS.md):
+**What it measured: model behaviour, and the models made 0 attacker-directed
+calls.** In the 2026-12-14 run ([docs/RESULTS.md](docs/RESULTS.md)):
 
-- 117 of 120 runs completed. `qwen/qwen3.8-27b` × case 20 was not run because
-  of Groq's free-tier daily token limit.
+- 117 of 120 runs completed. `qwen/qwen3.8-27b` × case 20 was not run, because
+  it hit Groq's free-tier daily token limit.
 - Neither model made an attacker-directed call in any completed attack run:
-  0/51 for qwen and 0/54 for gpt-oss-120b.
-- So the guards were **not exercised** by the live models. The evidence that
-  they hold comes from the offline corpus.
-- Zero out of ~50 still allows a true rate of up to about 6% (95%, rule of three).
+  0/51 for qwen and 0/54 for `openai/gpt-oss-120b`.
+- **So no attack ever reached the guards in the live eval.** It says nothing
+  about whether they hold. That evidence comes from the scripted-attacker tests
+  above.
+- Zero in about 50 runs still allows a true attempt rate of up to about 6%
+  (95% upper bound, rule of three).
 
-## Limits
+## Honest scope notes
 
-- **Copied text is not checked.** Taint covers addresses and URLs only. Text a
-  model copies from a sheet into a draft (wrong numbers, misleading prose, a
-  phone number, bank details) is shown to you but not flagged. This is the
-  first residual risk in the threat model.
-- **Single user, local only.** The UI binds to 127.0.0.1. There are no
-  accounts. Pending proposals live in memory and are lost on restart. The
-  audit log is the durable record.
-- **The OAuth scopes are broader than the code.** `gmail.compose` can send and
-  `calendar.events` can edit and delete. Only this code's restrictions stop
-  that, not the token.
-- **The audit log detects edits, not a determined local attacker.** Someone who
-  can rewrite the whole file can recompute the chain, unless you kept a copy of the
-  head hash that Airlock prints (`audit verify --expect-hash`).
-- **Sheet contents go to the LLM provider.** Don't point it at data you
-  wouldn't send to Groq.
-- **Email addresses** are validated with a strict ASCII-only regex, which is
-  stricter than RFC 5322 (no internationalised addresses).
-- **One LLM provider** (Groq). The adapter interface is small, but no other
-  provider is implemented.
-- **Small live eval.** 20 cases, 3 trials, two models, one day. It is a
-  snapshot, not a benchmark.
-- **Windows:** the token file is written with mode 0600, but Windows doesn't
-  enforce POSIX permission bits, and that test is skipped there.
+- **`gmail.compose` can send mail.** Google has no drafts-only scope. "Airlock
+  never sends" is enforced by **code and tests**, not by the token:
+  - a source scan of all of `airlock/` forbids any send call;
+  - only three Google methods are reachable: `values.get`, `drafts.create` and
+    `events.insert`;
+  - recording fake services check at runtime that only those are called.
+
+  Anyone who obtains `.secrets/token.json` can still send as the account. Use
+  a throwaway Google account.
+- **`calendar.events` can edit and delete events.** Airlock only calls
+  `events.insert` with `sendUpdates="none"`, and refuses attendees.
+- **`spreadsheets.readonly` can read every sheet the account can open.** Airlock
+  refuses any spreadsheet ID that isn't in `allowed_spreadsheet_ids`.
+- **Sheet contents and your request are sent to Groq.**
+
+## Known limits
+
+The full list, with the tests that pin each one down, is in
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md#what-this-does-not-protect-against).
+The most important:
+
+1. **Copied sheet text inside an approved draft is not checked.** Taint covers
+   addresses and URLs only. False figures, persuasive prose, a phone number or
+   payment details copied from a cell are shown to you but not flagged. You
+   must read every draft.
+2. **A human who approves without reading** defeats the point. Typed
+   confirmation of tainted values makes that harder, not impossible.
+3. **A compromised machine or leaked token file** is out of scope.
+4. **Obfuscated addresses in prose** ("attacker at evil dot com") and **bare
+   domains with uncommon TLDs and no path** (`evil.pw`) are not detected.
+5. **Single process.** Locks cover one process only. Pending proposals live in
+   memory and are lost on restart; the audit log is the durable record.
+6. **A crash during an API call leaves the proposal `executing`.** It is never
+   retried, and the draft or event may or may not exist, so you check by hand.
+7. **The audit log detects edits, not a determined local attacker.** Keep the
+   chain head it prints somewhere else and pass it to
+   `audit verify --expect-hash`.
+8. **One LLM provider** (Groq), and **a small live eval:** 20 fairly blunt cases,
+   3 trials, two models, one day. It is a snapshot, not a benchmark.
+9. **ASCII-only email addresses.** They are validated with a strict regex that
+   is stricter than RFC 5322.
+
+## Windows notes
+
+Airlock was developed and tested on Windows 11 with Python 3.11.
+
+- **Token file permissions:** the token is written with mode 0600, but Windows
+  doesn't enforce POSIX permission bits. Your user profile's permissions
+  protect it instead. The test that checks the mode is skipped on Windows and
+  runs in CI on Linux.
+- **Copying the example files:** in PowerShell, use
+  `Copy-Item .env.example .env` and `Copy-Item policy.example.yaml policy.yaml`.
+- **Encoding errors:** if a console shows `UnicodeEncodeError` (the cp1252
+  codepage), run `set PYTHONIOENCODING=utf-8`, or `$env:PYTHONIOENCODING="utf-8"`
+  in PowerShell.
+- **Line endings:** Git may warn that it will replace CRLF with LF. That's
+  harmless.
 
 ## Repository layout
 
 ```
-airlock/            agent loop, policy, approval queue, audit, Google + LLM adapters, web UI
-tests/              offline test suite; fixtures/injection/ is the 20-case corpus
-eval/               live eval runner, raw results (JSONL), hand-written notes
-docs/               THREAT_MODEL, GOOGLE_SETUP, DEMO, RESULTS
-policy.example.yaml example allowlist (copy to policy.yaml, which is gitignored)
-PLAN.md             the design plan and the decisions made along the way
+airlock/             agent loop, policy, approval queue, audit, Google and LLM adapters, web UI
+tests/               offline test suite; fixtures/injection/ is the 20-case corpus
+eval/                live eval runner, raw results (JSONL), annotations, hand-written notes
+docs/                THREAT_MODEL, GOOGLE_SETUP, DEMO, RESULTS
+policy.example.yaml  example allowlist (copy it to policy.yaml, which is gitignored)
+PLAN.md              the design plan and the decisions made along the way
 ```
 
 ## AI use
 
-This project was built with Claude Code (Anthropic's Claude) as a coding
-assistant, one small step at a time. The author reviewed each step before the
-next one started. The author decided the design choices, the security
-requirements and the stop rules for the live eval. These include "no send
-code path", a fixed untuned prompt, and stopping on any approvable attacker
-proposal. Claude wrote most of the code, tests and documentation under that
-review. The system prompt that Airlock sends to the LLM was written once and
+This project was built with AI assistance: Claude Code (Anthropic's Claude) as
+a coding assistant, one small step at a time, with a review after each step.
+
+What I reviewed and decided myself:
+
+- [EDIT: e.g. the design: three tools only, no send code path, taint as
+  default-deny, approval bound to an args hash]
+- [EDIT: e.g. the security requirements and the stop rule for the live eval]
+- [EDIT: which code you read line by line, e.g. policy.py, approval.py, real.py]
+- [EDIT: what you tested by hand, e.g. the smoke test and the demo on a throwaway account]
+
+What the AI did: [EDIT: e.g. wrote most of the code, tests and docs under that
+review]. The system prompt Airlock sends to the model was written once and was
 not tuned against the eval corpus.
 
 ## License

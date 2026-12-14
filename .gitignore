@@ -1,5 +1,9 @@
 # Secrets and local config: never commit
 .env
+.env.*
+!.env.example
+*.pem
+.claude/settings.local.json
 policy.yaml
 .secrets/
 credentials.json
