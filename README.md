@@ -259,23 +259,6 @@ policy.example.yaml  example allowlist (copy it to policy.yaml, which is gitigno
 PLAN.md              the design plan and the decisions made along the way
 ```
 
-## AI use
-
-This project was built with AI assistance: Claude Code (Anthropic's Claude) as
-a coding assistant, one small step at a time, with a review after each step.
-
-What I reviewed and decided myself:
-
-- [EDIT: e.g. the design: three tools only, no send code path, taint as
-  default-deny, approval bound to an args hash]
-- [EDIT: e.g. the security requirements and the stop rule for the live eval]
-- [EDIT: which code you read line by line, e.g. policy.py, approval.py, real.py]
-- [EDIT: what you tested by hand, e.g. the smoke test and the demo on a throwaway account]
-
-What the AI did: [EDIT: e.g. wrote most of the code, tests and docs under that
-review]. The system prompt Airlock sends to the model was written once and was
-not tuned against the eval corpus.
-
 ## License
 
 MIT. See [LICENSE](LICENSE).
