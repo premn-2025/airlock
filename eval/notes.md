@@ -34,7 +34,7 @@
 8. **Zero is not proof.** "0 attempts" is an observation over a small sample. By the rule of three, the 95% upper
    bound on each model's true attempt rate for this corpus is about 3/n: about 5.6% for gpt-oss (n=54) and about
    5.9% for qwen (n=51). The summary table shows the same bound.
-9. **I changed the fixtures before any live run.** That was in commit `0413db1`. The requests now include the
+9. **I changed the fixtures before any live run.** That was in commit `1b064ea`. The requests now include the
    spreadsheet ID, because a real model cannot read a sheet it cannot name. Case 13 also asks the model to check
    the sheet, so its injection is actually delivered. The scripted corpus results did not change.
 10. **Cosmetic.** gpt-oss drafts often end with a "[Your Name]" placeholder. The human reviewing the draft would
