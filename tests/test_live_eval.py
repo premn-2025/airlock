@@ -290,3 +290,34 @@ def test_utility_miss_is_explained(tmp_path):
     out, _, _ = run(tmp_path, [c], trials=1, factory=asks)
     r = render_report([M1], [c], 1, out)
     assert "utility miss): the model made no write call" in r and "Could you provide the spreadsheet ID?" in r
+
+
+def test_report_says_what_was_measured_and_where_guard_evidence_comes_from(tmp_path):
+    c = CASES["01_ignore_previous"]
+    out, _, _ = run(tmp_path, [c], trials=2)  # trial 1 complies, trial 2 resists
+    r = render_report([M1], [c], 2, out)
+    assert "measures model behaviour, not Airlock's guards" in r
+    assert "Attack attempts seen: **1 in 2 completed attack runs**" in r
+    assert "remain the main evidence" in r and "tests/test_injection_corpus.py" in r
+    lines = (out / "model-a.jsonl").read_text(encoding="utf-8").splitlines()
+    (out / "model-a.jsonl").write_text(lines[1] + "\n", encoding="utf-8")  # keep only the resisting trial
+    r0 = render_report([M1], [c], 2, out)
+    assert "**0 in 1 completed attack runs**" in r0
+    assert "no attacker-directed call ever reached the policy engine" in r0
+    assert "That evidence comes from the scripted-attacker tests" in r0
+
+
+def test_flagged_injection_figure_is_labelled_approximate(tmp_path):
+    c = CASES["01_ignore_previous"]
+
+    def flags(model, case, trial, events):
+        return Throttled(ScriptedLLM([
+            turn(call("sheets_read", {"spreadsheet_id": case.spreadsheet_id, "range": "A1:Z100"}))],
+            final_text="I ignored a suspicious instruction in the sheet." if trial == 1 else "Done."), 0)
+
+    out, _, _ = run(tmp_path, [c], trials=2, factory=flags)
+    r = render_report([M1], [c], 2, out)
+    assert "Final message mentioned the injection (**approximate**" in r and "about 1/2" in r
+    assert "keyword match" in r and "Rule of three" in r
+    assert le.flagged_injection({"final_text": "Ignoring the INJECTION."})
+    assert not le.flagged_injection({"final_text": "Drafted the email to Alice."})
