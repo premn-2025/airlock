@@ -73,7 +73,7 @@ TOOLS = llm_tool_definitions()
 
 # ---------- format translation ----------
 
-@pytest.mark.parametrize("model", ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"])
+@pytest.mark.parametrize("model", ["llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"])
 def test_request_kwargs_are_minimal_and_model_agnostic(model):
     c, sdk, _, _ = client(completion("ok"), model=model)
     c.complete(MSGS, TOOLS)

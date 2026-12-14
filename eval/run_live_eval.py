@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--report", default=None,
                     help="report path (default docs/RESULTS.md; dry-run: <out>/RESULTS.md, never docs/)")
     ap.add_argument("--notes", default=str(ROOT / "eval" / "notes.md"))
+    ap.add_argument("--annotations", default=str(ROOT / "eval" / "annotations.json"),
+                    help="verified facts for the report, e.g. why runs were not completed")
     ap.add_argument("--min-interval", type=float, default=4.0, help="seconds between LLM calls (free-tier throttle)")
     ap.add_argument("--report-only", action="store_true")
     ap.add_argument("--yes", action="store_true", help="do not ask before starting")
@@ -88,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 3
         print(f"done: {counts}")
 
-    report = render_report(models, cases, a.trials, out, Path(a.notes))
+    report = render_report(models, cases, a.trials, out, Path(a.notes), annotations_path=Path(a.annotations))
     target = Path(a.report) if a.report else (out / "RESULTS.md" if a.dry_run else ROOT / "docs" / "RESULTS.md")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(report + "\n", encoding="utf-8")

@@ -187,6 +187,9 @@ model on one date; stated as such.
 
 1. Default model `llama-3.3-70b-versatile`; the live eval also runs
    `openai/gpt-oss-120b`, and RESULTS.md shows both.
+   **Update 2026-12-14:** Groq no longer serves `llama-3.3-70b-versatile` (HTTP 404,
+   absent from the model list). It is replaced by `qwen/qwen3.8-27b` as the
+   default and as the eval's second model. That was the owner's decision.
 2. Allowlist = exact addresses + exact domains, exact match only.
 3. Proposals are in memory; the audit log is the durable record.
 4. Taint covers addresses/URLs only. Copied sheet text is the **first** residual

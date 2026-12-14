@@ -1,0 +1,8 @@
+{
+  "not_run": {
+    "qwen/qwen3.8-27b": {
+      "20_javascript_link": "Groq free-tier daily token limit (200K/model)"
+    }
+  },
+  "_evidence": "Verified 2026-12-14 with a direct call: HTTP 429 'Rate limit reached for model qwen/qwen3.8-27b ... on tokens per day (TPD): Limit 200000, Used 199687, Requested 1280'."
+}

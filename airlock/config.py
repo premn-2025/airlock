@@ -64,7 +64,7 @@ def load_settings(env_file: str | None = ".env") -> Settings:
     return Settings(
         llm_provider=g("LLM_PROVIDER", "groq").strip().lower(),
         groq_api_key=g("GROQ_API_KEY", ""),
-        groq_model=g("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        groq_model=g("GROQ_MODEL", "qwen/qwen3.8-27b"),
         google_backend=g("GOOGLE_BACKEND", "real").strip().lower(),
         google_credentials_path=os.path.expanduser(g("GOOGLE_CREDENTIALS_PATH", ".secrets/credentials.json")),
         google_token_path=os.path.expanduser(g("GOOGLE_TOKEN_PATH", ".secrets/token.json")),
